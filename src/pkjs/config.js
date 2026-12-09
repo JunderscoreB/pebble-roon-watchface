@@ -1,7 +1,7 @@
 module.exports = [
   {
     "type": "heading",
-    "defaultValue": "Roon Remote Config"
+    "defaultValue": "Roon Face Config"
   },
   {
     "type": "section",
@@ -14,13 +14,29 @@ module.exports = [
         "type": "input",
         "messageKey": "bridge_ip",
         "defaultValue": "192.168.1.50",
-        "label": "Bridge IP Address"
+        "label": "Bridge Host / IP",
+        "description": "IP address or hostname (e.g. 192.168.1.50 or roon.example.com).",
+        "attributes": {
+          "placeholder": "e.g. 192.168.1.50 or roon.example.com"
+        }
       },
       {
         "type": "input",
         "messageKey": "bridge_port",
         "defaultValue": "3000",
-        "label": "Bridge Port"
+        "label": "Bridge Port",
+        "description": "Leave blank to use the standard port (80 for HTTP, 443 for HTTPS).",
+        "attributes": {
+          "placeholder": "3000 (or blank for 80/443)",
+          "type": "number"
+        }
+      },
+      {
+        "type": "toggle",
+        "messageKey": "bridge_https",
+        "defaultValue": false,
+        "label": "Use HTTPS",
+        "description": "Connect over HTTPS (required by some clients such as Gravel on GrapheneOS)."
       }
     ]
   },
@@ -33,20 +49,35 @@ module.exports = [
       },
       {
         "type": "select",
+        "messageKey": "theme",
+        "defaultValue": "0",
+        "label": "Theme",
+        "options": [
+          { "label": "Dark", "value": "0" },
+          { "label": "Light", "value": "1" }
+        ]
+      },
+      {
+        "type": "select",
         "messageKey": "font_size",
         "defaultValue": "1",
         "label": "Font Size",
         "options": [
           { "label": "Small", "value": "0" },
-          { "label": "Medium", "value": "1" },
+          { "label": "Normal", "value": "1" },
           { "label": "Large", "value": "2" }
         ]
       },
       {
-        "type": "toggle",
+        "type": "select",
         "messageKey": "scroll_text",
-        "defaultValue": false,
-        "label": "Marquee Scrolling Text"
+        "defaultValue": "0",
+        "label": "Long Text Handling",
+        "options": [
+          { "label": "Truncate (Ellipsis)", "value": "0" },
+          { "label": "Marquee (Scroll)", "value": "1" },
+          { "label": "Word Wrap (Multi-line)", "value": "2" }
+        ]
       },
       {
         "type": "toggle",
@@ -56,19 +87,16 @@ module.exports = [
       },
       {
         "type": "toggle",
+        "messageKey": "enable_flick_vibes",
+        "defaultValue": true,
+        "label": "Vibrate on Wrist Flick",
+        "description": "Provide a tactile vibration when entering or exiting Gesture Mode."
+      },
+      {
+        "type": "toggle",
         "messageKey": "respect_quiet_time",
         "defaultValue": true,
         "label": "Respect Quiet Time"
-      },
-      {
-        "type": "select",
-        "messageKey": "theme",
-        "defaultValue": "0",
-        "label": "Theme",
-        "options": [
-          { "label": "Dark", "value": "0" },
-          { "label": "Light", "value": "1" }
-        ]
       }
     ]
   },

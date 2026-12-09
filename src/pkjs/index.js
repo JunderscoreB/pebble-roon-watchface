@@ -1,5 +1,5 @@
 /*
- * Pebble Roon Remote
+ * Pebble Roon Face - PebbleKit JS Companion
  * Copyright (c) 2026 J_B
  *
  * Released under the MIT License.
@@ -18,26 +18,62 @@ var customClay = new Clay(clayConfig, customClayFile, { autoHandleEvents: false 
 
 var DEFAULT_IP = devConfig.ip || "192.168.1.50";
 var DEFAULT_PORT = "3000";
-var CONFIG_URL = "https://junderscoreb.github.io/pebble-roon-remote/config.html";
 
 var g_isPlaying = false;
 var g_messageQueue = [];
 var g_isSendingMessage = false;
 var g_pollTimer = null;
-var g_isConfiguring = false;
-var g_lastCommandTime = 0; 
+var g_lastCommandTimes = {};
+var g_retryCount = 0;
+
+var g_lastData = {};
+var g_errorCount = 0;
+var g_isWatchIdle = true;
+
+// Volume Resync State
+var g_volSyncTimer = null;
+var g_forceVolSync = false;
 
 function getBridgeUrl() {
-  var ip = localStorage.getItem('bridge_ip') || DEFAULT_IP;
-  var port = localStorage.getItem('bridge_port') || DEFAULT_PORT;
+  var rawHost = (localStorage.getItem('bridge_ip') || DEFAULT_IP).trim();
+  var rawPort = localStorage.getItem('bridge_port');
+  var port = (rawPort === null) ? DEFAULT_PORT : rawPort.trim();
+  var rawHttps = localStorage.getItem('bridge_https');
+  var useHttps = (rawHttps === 'true' || rawHttps === '1' || rawHttps === true);
 
-  ip = ip.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '');
-  port = port.trim();
-  return "http://" + ip + ":" + port + "/";
+  if (/^https:\/\//i.test(rawHost)) {
+    useHttps = true;
+    rawHost = rawHost.replace(/^https:\/\//i, '');
+  } else if (/^http:\/\//i.test(rawHost)) {
+    rawHost = rawHost.replace(/^http:\/\//i, '');
+  }
+
+  rawHost = rawHost.replace(/\/+$/, '');
+
+  var slashIdx = rawHost.indexOf('/');
+  var authority = (slashIdx === -1) ? rawHost : rawHost.substring(0, slashIdx);
+  var basePath = (slashIdx === -1) ? '' : rawHost.substring(slashIdx);
+
+  var isStandardPort = (useHttps && port === '443') || (!useHttps && port === '80');
+  if (port && !isStandardPort && !/:\d+$/.test(authority)) {
+    authority = authority + ':' + port;
+  }
+
+  return (useHttps ? 'https://' : 'http://') + authority + basePath + '/';
 }
 
 function sendAppMessageQueue(dictionary) {
-  g_messageQueue.push(dictionary);
+  if (g_messageQueue.length > 1) {
+    // Merge overlapping keys into the pending payload to ensure the newest
+    // state is transmitted without growing the queue
+    for (var key in dictionary) {
+      if (dictionary.hasOwnProperty(key)) {
+        g_messageQueue[1][key] = dictionary[key];
+      }
+    }
+  } else {
+    g_messageQueue.push(dictionary);
+  }
   pumpQueue();
 }
 
@@ -50,10 +86,18 @@ function pumpQueue() {
     function(e) {
       g_messageQueue.shift();
       g_isSendingMessage = false;
+      g_retryCount = 0;
       pumpQueue();
     },
     function(e) {
       g_isSendingMessage = false;
+      g_retryCount++;
+      if (g_retryCount >= 3) {
+        g_messageQueue.shift();
+        g_retryCount = 0;
+        // Safety net: wipe the diff cache so the next poll triggers a full UI repaint
+        g_lastData = {};
+      }
       setTimeout(pumpQueue, 100);
     }
   );
@@ -62,12 +106,10 @@ function pumpQueue() {
 function sendBridgeCommand(command) {
   var req = new XMLHttpRequest();
   var url = getBridgeUrl() + command;
-  console.log("[Roon Remote] TX Command: " + url);
+  console.log("[Roon Face] TX Command: " + url);
 
   req.open('GET', url, true);
   req.setRequestHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-  req.setRequestHeader("Pragma", "no-cache");
-  req.setRequestHeader("Expires", "0");
 
   req.onload = function() {
     if (req.status === 200) {
@@ -76,7 +118,7 @@ function sendBridgeCommand(command) {
         setTimeout(fetchStatus, 350);
       }
     } else {
-      console.log("[Roon Remote] HTTP Error " + req.status + " on " + command);
+      console.log("[Roon Face] HTTP Error " + req.status + " on " + command);
     }
   };
   req.send(null);
@@ -84,38 +126,50 @@ function sendBridgeCommand(command) {
 
 function scheduleNextFetch() {
   if (g_pollTimer) clearTimeout(g_pollTimer);
-  // Adaptive polling: 3s if active, 30s if paused to conserve watch battery
-  var pollInterval = g_isPlaying ? 3000 : 30000;
+
+  var pollInterval = 30000;
+
+  if (g_errorCount > 0) {
+    // Silence background polling while resting in error state to conserve battery
+    if (g_isWatchIdle) {
+      return;
+    }
+    pollInterval = Math.min(60000, 3000 * Math.pow(2, g_errorCount));
+  } else if (g_isPlaying) {
+    pollInterval = g_isWatchIdle ? 10000 : 3000;
+  }
+
   g_pollTimer = setTimeout(fetchStatus, pollInterval);
 }
 
 function fetchStatus(isLaunch) {
+  if (g_pollTimer) {
+    clearTimeout(g_pollTimer);
+    g_pollTimer = null;
+  }
   var endpoint = (isLaunch === true) ? 'launch' : 'status';
   var req = new XMLHttpRequest();
   var url = getBridgeUrl() + endpoint;
 
   req.open('GET', url, true);
   req.setRequestHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-  req.setRequestHeader("Pragma", "no-cache");
-  req.setRequestHeader("Expires", "0");
 
   req.onload = function() {
     if (req.status === 200) {
       sendToWatch(req.responseText);
-      scheduleNextFetch();
     } else {
-      console.log("[Roon Remote] HTTP Error " + req.status + " on " + endpoint);
+      console.log("[Roon Face] HTTP Error " + req.status + " on " + endpoint);
       sendErrorToWatch();
-      scheduleNextFetch();
     }
+    scheduleNextFetch();
   };
   req.onerror = function() {
-    console.log("[Roon Remote] Network connection failed on " + endpoint);
+    console.log("[Roon Face] Network connection failed on " + endpoint);
     sendErrorToWatch();
     scheduleNextFetch();
   };
   req.ontimeout = function() {
-    console.log("[Roon Remote] Request timed out on " + endpoint);
+    console.log("[Roon Face] Request timed out on " + endpoint);
     sendErrorToWatch();
     scheduleNextFetch();
   };
@@ -126,44 +180,36 @@ function fetchStatus(isLaunch) {
 function getBasePayload() {
   var rawFont = localStorage.getItem('font_size');
   var savedFont = (rawFont === 'large' || rawFont === '2') ? 2 : (rawFont === 'small' || rawFont === '0') ? 0 : 1;
-  
+
   var rawScroll = localStorage.getItem('scroll_text');
-  var isScrollEnabled = (rawScroll === 'true' || rawScroll === '1' || rawScroll === true) ? 1 : 0;
-  
+  var scrollMode = (rawScroll === 'true') ? 1 : (parseInt(rawScroll, 10) || 0);
+
   var rawTouch = localStorage.getItem('enable_touch');
-  var isTouchEnabled = 1;
-  if (rawTouch === 'false' || rawTouch === '0' || rawTouch === false || rawTouch === "") {
-    isTouchEnabled = 0;
-  }
+  var isTouchEnabled = (rawTouch === 'false' || rawTouch === '0' || rawTouch === false || rawTouch === "") ? 0 : 1;
 
   var rawQuiet = localStorage.getItem('respect_quiet_time');
-  var isQuietEnabled = 1; 
-  if (rawQuiet === 'false' || rawQuiet === '0' || rawQuiet === false || rawQuiet === "") {
-    isQuietEnabled = 0;
-  }
+  var isQuietEnabled = (rawQuiet === 'false' || rawQuiet === '0' || rawQuiet === false || rawQuiet === "") ? 0 : 1;
+
+  var rawFlickVibes = localStorage.getItem('enable_flick_vibes');
+  var isFlickVibes = (rawFlickVibes === 'false' || rawFlickVibes === '0' || rawFlickVibes === false) ? 0 : 1;
 
   var rawTheme = localStorage.getItem('theme');
   var isLightMode = (rawTheme === 'true' || rawTheme === '1' || rawTheme === true) ? 1 : 0;
-  
-  var timeApp = parseInt(localStorage.getItem('timeout_app') || '0', 10);
-  var timeDisc = parseInt(localStorage.getItem('timeout_disc') || '0', 10);
 
   return {
     'font_size': savedFont,
-    'scroll_text': isScrollEnabled,
-    'timeout_app': timeApp,
-    'timeout_disc': timeDisc,
+    'scroll_text': scrollMode,
     'enable_touch': isTouchEnabled,
     'respect_quiet_time': isQuietEnabled,
-    'theme': isLightMode,
-    'is_configuring': g_isConfiguring ? 1 : 0
+    'enable_flick_vibes': isFlickVibes,
+    'theme': isLightMode
   };
 }
 
 function sendErrorToWatch() {
-  var payload = getBasePayload();
-  payload['error'] = 1;
-  sendAppMessageQueue(payload);
+  g_errorCount++;
+  g_lastData = {}; // Clear diff cache so the next successful ping sends all data
+  sendAppMessageQueue({ 'error': 1 });
 }
 
 function sendConfigToWatch() {
@@ -175,19 +221,26 @@ function sendConfigToWatch() {
 function sendToWatch(responseText) {
   try {
     var response = JSON.parse(responseText);
-    var payload = getBasePayload();
+    g_errorCount = 0;
 
     if (response.is_playing !== undefined) g_isPlaying = response.is_playing;
 
     var safeVolume = -1;
-    var isFixed = (response.is_fixed_volume === true); 
-    
+    var volMax = 100;
+    var isFixed = (response.is_fixed_volume === true);
+
     if (response.volume !== undefined && response.volume !== null) {
       if (typeof response.volume === 'object') {
         safeVolume = parseInt(response.volume.value, 10);
         if (response.volume.type === 'fixed') isFixed = true;
-      } else { 
-        safeVolume = parseInt(response.volume, 10); 
+
+        if (response.volume.hard_limit_max !== undefined && response.volume.hard_limit_max !== null) {
+          volMax = parseInt(response.volume.hard_limit_max, 10);
+        } else if (response.volume.max !== undefined && response.volume.max !== null) {
+          volMax = parseInt(response.volume.max, 10);
+        }
+      } else {
+        safeVolume = parseInt(response.volume, 10);
       }
     } else if (response.volume_value !== undefined && response.volume_value !== null) {
       safeVolume = parseInt(response.volume_value, 10);
@@ -196,143 +249,164 @@ function sendToWatch(responseText) {
     }
 
     if (isNaN(safeVolume)) safeVolume = -1;
-    if (safeVolume !== -1 && safeVolume !== null) isFixed = false;
+    if (isNaN(volMax)) volMax = 100;
 
-    payload['zone_name'] = response.zone || "Unknown";
-    payload['track'] = response.track || "";
-    payload['artist'] = response.artist || "";
-    payload['is_playing'] = response.is_playing ? 1 : 0;
-    payload['volume_val'] = safeVolume;
-    payload['is_fixed'] = isFixed ? 1 : 0;
-    payload['error'] = 0;
+    var newData = {
+      zone_name: response.zone || "Unknown",
+      track: response.track || "",
+      artist: response.artist || "",
+      is_playing: response.is_playing ? 1 : 0,
+      volume_val: safeVolume,
+      volume_max: volMax,
+      is_fixed: isFixed ? 1 : 0
+    };
 
-    sendAppMessageQueue(payload);
-  } catch (err) { console.log("[Roon Remote] JSON Parse Error: " + err); }
+    var changed = false;
+    var payload = {};
+
+    for (var key in newData) {
+      if (newData[key] !== g_lastData[key]) {
+        changed = true;
+        payload[key] = newData[key];
+        g_lastData[key] = newData[key];
+      }
+    }
+
+    if (g_forceVolSync) {
+      payload['volume_val'] = newData.volume_val;
+      payload['volume_max'] = newData.volume_max;
+      payload['is_fixed'] = newData.is_fixed;
+
+      g_lastData['volume_val'] = newData.volume_val;
+      g_lastData['volume_max'] = newData.volume_max;
+      g_lastData['is_fixed'] = newData.is_fixed;
+
+      changed = true;
+      g_forceVolSync = false;
+    }
+
+    if (changed) {
+      payload['error'] = 0;
+      sendAppMessageQueue(payload);
+    }
+  } catch (err) {
+    console.log("[Roon Face] JSON Parse Error: " + err);
+  }
 }
 
 Pebble.addEventListener('ready', function() {
+  sendConfigToWatch();
   fetchStatus(true);
 });
 
 Pebble.addEventListener('appmessage', function(e) {
   var command = e.payload['command'] || e.payload['KEY_COMMAND'] || e.payload['0'] || e.payload[0];
-  
-  if (command === "retry_connection" || command === "status") {
+
+  if (command === "idle_true") {
+    g_isWatchIdle = true;
+    scheduleNextFetch();
+    return;
+  }
+
+  if (command === "idle_false") {
+    g_isWatchIdle = false;
+    g_errorCount = 0;
+    g_lastData = {};
     fetchStatus(true);
     return;
   }
 
-  var now = Date.now();
-  if ((command === "next" || command === "previous" || command === "playpause" || command === "next_zone" || command === "prev_zone") && (now - g_lastCommandTime < 500)) {
-    console.log("[Roon Remote] Dropping debounced command: " + command);
+  if (command === "launch") {
+    g_errorCount = 0;
+    g_lastData = {};
+    fetchStatus(true);
     return;
   }
-  g_lastCommandTime = now;
+
+  if (command === "retry_connection") {
+    g_errorCount = 0;
+    g_lastData = {};
+    g_isWatchIdle = false;
+    fetchStatus(true);
+    return;
+  }
+
+  if (command === "status") {
+    g_lastData = {};
+    fetchStatus(false);
+    return;
+  }
+
+  var now = Date.now();
+  var lastTime = g_lastCommandTimes[command] || 0;
+  if ((command === "next" || command === "previous" || command === "playpause" || command === "next_zone" || command === "prev_zone") && (now - lastTime < 500)) {
+    console.log("[Roon Face] Dropping debounced command: " + command);
+    return;
+  }
+  g_lastCommandTimes[command] = now;
 
   if (command === "playpause") {
     sendBridgeCommand(command);
   } else if ((command === "next" || command === "previous") && !g_isPlaying) {
     sendBridgeCommand(command);
     setTimeout(function() { sendBridgeCommand("pause"); }, 2500);
+  } else if (command === "vol_up" || command === "vol_down") {
+    sendBridgeCommand(command);
+
+    if (g_volSyncTimer) clearTimeout(g_volSyncTimer);
+    g_volSyncTimer = setTimeout(function() {
+      g_forceVolSync = true;
+      fetchStatus(false);
+    }, 1700);
   } else if (command) {
     sendBridgeCommand(command);
   }
 });
 
 Pebble.addEventListener('showConfiguration', function(e) {
-  g_isConfiguring = true;
-  sendAppMessageQueue({ 'is_configuring': 1 });
-
-  var watchInfo = null;
-  if (typeof Pebble.getActiveWatchInfo === 'function') {
-    watchInfo = Pebble.getActiveWatchInfo();
-  }
-  var platform = watchInfo ? watchInfo.platform : 'aplite';
-
-  if (platform === 'aplite' || platform === 'gabbro' || platform === 'flint') {
-    var ip = localStorage.getItem('bridge_ip') || DEFAULT_IP;
-    var port = localStorage.getItem('bridge_port') || DEFAULT_PORT;
-    var rawFont = localStorage.getItem('font_size') || "1";
-    var scrollText = localStorage.getItem('scroll_text') || '0';
-    var timeApp = localStorage.getItem('timeout_app') || '0';
-    var timeDisc = localStorage.getItem('timeout_disc') || '0';
-    var enableTouch = localStorage.getItem('enable_touch') || '1';
-    var respectQuietTime = localStorage.getItem('respect_quiet_time') || '1';
-    var theme = localStorage.getItem('theme') || '0';
-
-    var cacheBuster = Math.round(Math.random() * 10000);
-
-    var finalUrl = CONFIG_URL + "?v=" + cacheBuster +
-    "&ip=" + encodeURIComponent(ip) +
-    "&port=" + encodeURIComponent(port) +
-    "&font_size=" + encodeURIComponent(rawFont) +
-    "&scroll_text=" + encodeURIComponent(scrollText) +
-    "&timeout_app=" + encodeURIComponent(timeApp) +
-    "&timeout_disc=" + encodeURIComponent(timeDisc) +
-    "&enable_touch=" + encodeURIComponent(enableTouch) +
-    "&respect_quiet_time=" + encodeURIComponent(respectQuietTime) +
-    "&theme=" + encodeURIComponent(theme);
-
-    Pebble.openURL(finalUrl);
-  } else {
-    Pebble.openURL(customClay.generateUrl());
-  }
+  Pebble.openURL(customClay.generateUrl());
 });
 
 Pebble.addEventListener('webviewclosed', function(e) {
-  g_isConfiguring = false;
   if (!e || !e.response || e.response === "CANCELLED") {
-    sendAppMessageQueue({ 'is_configuring': 0 });
     return;
   }
 
   try {
-    var watchInfo = null;
-    if (typeof Pebble.getActiveWatchInfo === 'function') {
-      watchInfo = Pebble.getActiveWatchInfo();
-    }
-    var platform = watchInfo ? watchInfo.platform : 'aplite';
-
-    if (platform !== 'aplite' && platform !== 'gabbro' && platform !== 'flint') {
-      try { customClay.getSettings(e.response, false); } catch(ex) {}
-    }
+    try { customClay.getSettings(e.response, false); } catch(ex) {}
 
     var responseDict = JSON.parse(decodeURIComponent(e.response));
 
     function extractVal(key) {
       if (responseDict[key] !== undefined) {
-        if (typeof responseDict[key] === 'object' && responseDict[key] !== null && 'value' in responseDict[key]) {
-          return responseDict[key].value.toString();
-        }
-        return responseDict[key].toString();
+        var val = (typeof responseDict[key] === 'object' && responseDict[key] !== null && 'value' in responseDict[key])
+          ? responseDict[key].value
+          : responseDict[key];
+        return (val === null || val === undefined) ? "" : val.toString();
       }
       return null;
     }
 
-    var ip = extractVal('bridge_ip') || extractVal('ip');
-    var port = extractVal('bridge_port') || extractVal('port');
-    var font_size = extractVal('font_size');
-    var scroll_text = extractVal('scroll_text');
-    var timeout_app = extractVal('timeout_app');
-    var timeout_disc = extractVal('timeout_disc');
-    var enable_touch = extractVal('enable_touch');
-    var respect_quiet_time = extractVal('respect_quiet_time');
-    var theme = extractVal('theme');
+    var ip = extractVal('bridge_ip') !== null ? extractVal('bridge_ip') : extractVal('ip');
+    var port = extractVal('bridge_port') !== null ? extractVal('bridge_port') : extractVal('port');
+    var httpsFlag = extractVal('bridge_https') !== null ? extractVal('bridge_https') : extractVal('https');
 
-    if (ip) localStorage.setItem('bridge_ip', ip);
-    if (port) localStorage.setItem('bridge_port', port);
-    if (font_size) localStorage.setItem('font_size', font_size);
-    if (scroll_text !== null) localStorage.setItem('scroll_text', scroll_text);
-    if (timeout_app) localStorage.setItem('timeout_app', timeout_app);
-    if (timeout_disc) localStorage.setItem('timeout_disc', timeout_disc);
-    if (enable_touch !== null) localStorage.setItem('enable_touch', enable_touch);
-    if (respect_quiet_time !== null) localStorage.setItem('respect_quiet_time', respect_quiet_time);
-    if (theme !== null) localStorage.setItem('theme', theme);
+    if (ip !== null) localStorage.setItem('bridge_ip', ip);
+    if (port !== null) localStorage.setItem('bridge_port', port);
+    if (httpsFlag !== null) localStorage.setItem('bridge_https', httpsFlag);
 
+    var keys = ['font_size', 'scroll_text', 'enable_touch', 'respect_quiet_time', 'enable_flick_vibes', 'theme'];
+    keys.forEach(function(k) {
+      var val = extractVal(k);
+      if (val !== null) localStorage.setItem(k, val);
+    });
+
+    g_errorCount = 0;
+    g_lastData = {};
     sendConfigToWatch();
     fetchStatus(true);
 
   } catch(err) {
-    console.log("[Roon Remote] Error parsing settings: " + err);
+    console.log("[Roon Face] Error parsing settings: " + err);
   }
 });
