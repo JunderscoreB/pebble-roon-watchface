@@ -78,6 +78,7 @@ static void init(void) {
   g_state.respect_quiet_time = true;
   g_state.theme = 0;
   g_state.enable_flick_vibes = true;
+  g_state.flick_wake_mode = 0;
   g_state.app_in_focus = true;
   g_state.volume = -1;
   g_state.volume_max = 100;
@@ -89,6 +90,7 @@ static void init(void) {
   if (persist_exists(PERSIST_KEY_QUIET_TIME)) g_state.respect_quiet_time = persist_read_bool(PERSIST_KEY_QUIET_TIME);
   g_state.theme = read_persisted_int_or_bool(PERSIST_KEY_THEME, 0);
   if (persist_exists(PERSIST_KEY_FLICK_VIBES)) g_state.enable_flick_vibes = persist_read_bool(PERSIST_KEY_FLICK_VIBES);
+  if (persist_exists(PERSIST_KEY_FLICK_WAKE_MODE)) g_state.flick_wake_mode = persist_read_int(PERSIST_KEY_FLICK_WAKE_MODE);
 
   g_state.window = window_create();
   window_set_window_handlers(g_state.window, (WindowHandlers) {

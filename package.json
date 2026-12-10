@@ -1,7 +1,7 @@
 {
   "name": "roon-watchface",
   "author": "J_B",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "pebble": {
     "uuid": "c87c8d5c-d657-47f7-a2a1-aa19e8878cc6",
@@ -18,7 +18,7 @@
     ],
     "displayName": "Roon Face",
     "companyName": "J_B",
-    "versionLabel": "1.2",
+    "versionLabel": "1.2.1",
     "targetPlatforms": [
       "gabbro",
       "emery"
@@ -41,7 +41,8 @@
       "theme": 14,
       "respect_quiet_time": 16,
       "enable_flick_vibes": 20,
-      "volume_max": 21
+      "volume_max": 21,
+      "flick_wake_mode": 22
     },
     "resources": {
       "media": [

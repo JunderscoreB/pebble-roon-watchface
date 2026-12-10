@@ -193,6 +193,8 @@ function getBasePayload() {
   var rawFlickVibes = localStorage.getItem('enable_flick_vibes');
   var isFlickVibes = (rawFlickVibes === 'false' || rawFlickVibes === '0' || rawFlickVibes === false) ? 0 : 1;
 
+  var flickWakeMode = parseInt(localStorage.getItem('flick_wake_mode'), 10) || 0;
+
   var rawTheme = localStorage.getItem('theme');
   var isLightMode = (rawTheme === 'true' || rawTheme === '1' || rawTheme === true) ? 1 : 0;
 
@@ -202,6 +204,7 @@ function getBasePayload() {
     'enable_touch': isTouchEnabled,
     'respect_quiet_time': isQuietEnabled,
     'enable_flick_vibes': isFlickVibes,
+    'flick_wake_mode': flickWakeMode,
     'theme': isLightMode
   };
 }
@@ -395,7 +398,7 @@ Pebble.addEventListener('webviewclosed', function(e) {
     if (port !== null) localStorage.setItem('bridge_port', port);
     if (httpsFlag !== null) localStorage.setItem('bridge_https', httpsFlag);
 
-    var keys = ['font_size', 'scroll_text', 'enable_touch', 'respect_quiet_time', 'enable_flick_vibes', 'theme'];
+    var keys = ['font_size', 'scroll_text', 'enable_touch', 'respect_quiet_time', 'enable_flick_vibes', 'flick_wake_mode', 'theme'];
     keys.forEach(function(k) {
       var val = extractVal(k);
       if (val !== null) localStorage.setItem(k, val);

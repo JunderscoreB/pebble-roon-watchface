@@ -20,13 +20,18 @@ static Layer *s_icon_layer = NULL;
 static GPath *s_play_path = NULL;
 static bool s_has_music = false;
 static bool s_is_playing = false;
-static int16_t s_icon_x = 0;
+static char s_hour_buf[8] = "";
+static char s_min_buf[16] = "";
 
 static int s_last_yday = -1;
 static int s_last_content_size = -1;
 
-static const GPoint s_wf_play_points[] = {{-5, -9}, {-5, 9}, {11, 0}};
+// Optically centered play triangle around origin (0, 0) (fills [x-6..x+6])
+static const GPoint s_wf_play_points[] = {{-7, -9}, {-7, 9}, {7, 0}};
 static const GPathInfo s_wf_play_info = { .num_points = 3, .points = (GPoint *)s_wf_play_points };
+
+// Comfortaa-Bold 42px bitmap digits always span [origin.y + 9 .. origin.y + 41] (center at +25)
+#define CLOCK_FONT_INK_CENTER_Y_OFFSET 25
 
 #define RECT_SCALE_Y_LOCAL(val, h) (((val) * (h)) / 168)
 #define RECT_SCALE_H_LOCAL(val, h) (((val) * (h)) / 168)
@@ -36,24 +41,57 @@ static const GPathInfo s_wf_play_info = { .num_points = 3, .points = (GPoint *)s
 #define NATIVE_H_LOCAL(rect_h, round_h, h) PBL_IF_ROUND_ELSE(ROUND_SCALE_H_LOCAL(round_h, h), RECT_SCALE_H_LOCAL(rect_h, h))
 
 static void icon_layer_update_proc(Layer *layer, GContext *ctx) {
-  if (!s_has_music || !s_time_layer || layer_get_hidden(text_layer_get_layer(s_time_layer))) return;
+  if (!s_time_font || !s_time_layer || layer_get_hidden(text_layer_get_layer(s_time_layer))) return;
+  if (s_hour_buf[0] == '\0' || s_min_buf[0] == '\0') return;
 
+  GRect bounds = layer_get_bounds(layer);
   GRect time_frame = layer_get_frame(text_layer_get_layer(s_time_layer));
 
-  // Visually center the icon against the digits inside the font bounding box
-  int16_t y = time_frame.origin.y + (time_frame.size.h / 2) + 2;
+  GSize hr_sz = graphics_text_layout_get_content_size(
+      s_hour_buf, s_time_font, GRect(0, 0, bounds.size.w, 60), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+  GSize min_sz = graphics_text_layout_get_content_size(
+      s_min_buf, s_time_font, GRect(0, 0, bounds.size.w, 60), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+
+  int16_t min_gap = s_has_music ? 14 : 10;
+  int16_t gap = s_has_music
+      ? ((bounds.size.w <= 144) ? 18 : 24)
+      : ((bounds.size.w <= 144) ? 12 : 16);
+  if (hr_sz.w + min_sz.w + gap > bounds.size.w - 4) {
+    gap = bounds.size.w - 4 - hr_sz.w - min_sz.w;
+    if (gap < min_gap) gap = min_gap;
+  }
+
+  int16_t total_w = hr_sz.w + gap + min_sz.w;
+  int16_t start_x = (bounds.size.w - total_w) / 2;
+  int16_t min_x = start_x + hr_sz.w + gap;
+  size_t hr_len = strlen(s_hour_buf);
+  int16_t hr_trim = (hr_len > 0 && s_hour_buf[hr_len - 1] == '1') ? 2 : 1;
+  int16_t icon_x = start_x + hr_sz.w - hr_trim + (gap / 2);
+  int16_t icon_y = time_frame.origin.y + CLOCK_FONT_INK_CENTER_Y_OFFSET;
 
   GColor color = s_light_mode ? GColorBlack : GColorWhite;
+  graphics_context_set_text_color(ctx, color);
   graphics_context_set_fill_color(ctx, color);
 
-  if (s_is_playing) {
-    // Pause bars (18px tall, 4px wide)
-    graphics_fill_rect(ctx, GRect(s_icon_x - 6, y - 9, 4, 18), 0, GCornerNone);
-    graphics_fill_rect(ctx, GRect(s_icon_x + 2, y - 9, 4, 18), 0, GCornerNone);
+  graphics_draw_text(ctx, s_hour_buf, s_time_font,
+                     GRect(start_x, time_frame.origin.y, hr_sz.w + 4, time_frame.size.h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, s_min_buf, s_time_font,
+                     GRect(min_x, time_frame.origin.y, min_sz.w + 4, time_frame.size.h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+  if (!s_has_music) {
+    // Geometric Comfortaa-style colon optically centered on digit ink center
+    graphics_fill_circle(ctx, GPoint(icon_x, icon_y - 7), 3);
+    graphics_fill_circle(ctx, GPoint(icon_x, icon_y + 7), 3);
+  } else if (s_is_playing) {
+    // Pause bars (18px tall, 4px wide, 4px center gap -> 12px wide centered on icon_x)
+    graphics_fill_rect(ctx, GRect(icon_x - 6, icon_y - 9, 4, 18), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(icon_x + 2, icon_y - 9, 4, 18), 0, GCornerNone);
   } else {
-    // Play triangle
+    // Play triangle centered on (icon_x, icon_y)
     if (s_play_path) {
-      gpath_move_to(s_play_path, GPoint(s_icon_x - 1, y));
+      gpath_move_to(s_play_path, GPoint(icon_x, icon_y));
       gpath_draw_filled(ctx, s_play_path);
     }
   }
@@ -152,54 +190,23 @@ void watchface_tick_handler(struct tm *tick_time) {
     tick_time = localtime(&now);
   }
 
-  char hour_buf[8];
-  char min_buf[16];
-
   if (clock_is_24h_style()) {
-    strftime(hour_buf, sizeof(hour_buf), "%H", tick_time);
-    strftime(min_buf, sizeof(min_buf), "%M", tick_time);
+    strftime(s_hour_buf, sizeof(s_hour_buf), "%H", tick_time);
+    strftime(s_min_buf, sizeof(s_min_buf), "%M", tick_time);
   } else {
-    strftime(hour_buf, sizeof(hour_buf), "%I", tick_time);
-    if (hour_buf[0] == '0') {
-      hour_buf[0] = hour_buf[1];
-      hour_buf[1] = '\0';
+    strftime(s_hour_buf, sizeof(s_hour_buf), "%I", tick_time);
+    if (s_hour_buf[0] == '0') {
+      s_hour_buf[0] = s_hour_buf[1];
+      s_hour_buf[1] = '\0';
     }
-    snprintf(min_buf, sizeof(min_buf), "%02d %s", tick_time->tm_min, tick_time->tm_hour < 12 ? "am" : "pm");
+    snprintf(s_min_buf, sizeof(s_min_buf), "%02d %s", tick_time->tm_min, tick_time->tm_hour < 12 ? "am" : "pm");
   }
 
-  if (s_has_music && s_time_font && s_time_layer) {
-    char spaces[12] = " ";
-    int target_gap_width = 16 + 6; // 16px icon + margins
-
-    Layer *root = window_get_root_layer(layer_get_window(text_layer_get_layer(s_time_layer)));
-    GRect bounds = layer_get_bounds(root);
-
-    // Dynamically measure spaces until the gap accommodates the icon
-    while (strlen(spaces) < 10) {
-      char test_buf[48];
-      snprintf(test_buf, sizeof(test_buf), "%s%s%s", hour_buf, spaces, min_buf);
-
-      GSize total_sz = graphics_text_layout_get_content_size(test_buf, s_time_font, GRect(0, 0, bounds.size.w, 100), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-      GSize hr_sz = graphics_text_layout_get_content_size(hour_buf, s_time_font, GRect(0, 0, bounds.size.w, 100), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-      GSize min_sz = graphics_text_layout_get_content_size(min_buf, s_time_font, GRect(0, 0, bounds.size.w, 100), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-
-      if ((total_sz.w - hr_sz.w - min_sz.w) >= target_gap_width) {
-        break;
-      }
-      strcat(spaces, " ");
-    }
-
-    snprintf(s_time_buf, sizeof(s_time_buf), "%s%s%s", hour_buf, spaces, min_buf);
-
-    GSize full_sz = graphics_text_layout_get_content_size(s_time_buf, s_time_font, GRect(0, 0, bounds.size.w, 100), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
-    GSize final_hr_sz = graphics_text_layout_get_content_size(hour_buf, s_time_font, GRect(0, 0, bounds.size.w, 100), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-    GSize final_min_sz = graphics_text_layout_get_content_size(min_buf, s_time_font, GRect(0, 0, bounds.size.w, 100), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-
-    int left_edge = (bounds.size.w - full_sz.w) / 2;
-    int gap_width = full_sz.w - final_hr_sz.w - final_min_sz.w;
-    s_icon_x = left_edge + final_hr_sz.w + (gap_width / 2);
+  if (s_time_font && s_time_layer) {
+    // Rendered with exact gap & optical center alignment inside icon_layer_update_proc
+    s_time_buf[0] = '\0';
   } else {
-    snprintf(s_time_buf, sizeof(s_time_buf), "%s:%s", hour_buf, min_buf);
+    snprintf(s_time_buf, sizeof(s_time_buf), "%s:%s", s_hour_buf, s_min_buf);
   }
 
   if (s_time_layer) text_layer_set_text(s_time_layer, s_time_buf);

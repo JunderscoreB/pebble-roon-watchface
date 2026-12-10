@@ -45,7 +45,7 @@ pebble install --phone <ip>           # install to a paired phone
 #### 🤖 Building with AI Agents
 This repository follows the official [RePebble Building with AI Agents Guide](https://developer.repebble.com/guides/ai-agents/) and includes preconfigured project instructions for AI coding assistants (such as Claude Code, Cursor, Codex, and Antigravity):
 
-* **Project Instructions:** [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) (`@AGENTS.md`), and [.cursor/rules/pebble.mdc](.cursor/rules/pebble.mdc).
+* **Project Instructions:** [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md) (`@AGENTS.md`).
 * **Pebble Docs for Agents:** Use the machine-readable documentation index at [developer.repebble.com/llms.txt](https://developer.repebble.com/llms.txt), the C API index at [developer.repebble.com/api-index.json](https://developer.repebble.com/api-index.json), and append `.md` to any guide URL (e.g., `https://developer.repebble.com/guides/user-interfaces/layers.md`) for clean Markdown documentation.
 * **Official Pebble Agent Skill:** See Core Devices' [pebble-watchface-agent-skill](https://github.com/coredevices/pebble-watchface-agent-skill).
 * **AI-Assisted Development Disclosure:** Portions of this codebase were developed and refined with the assistance of generative AI coding tools and verified using the Pebble SDK (`pebble build`, emulator testing, and hardware verification).

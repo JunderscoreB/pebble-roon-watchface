@@ -32,6 +32,7 @@
 #define KEY_RESPECT_QUIET_TIME 16
 #define KEY_ENABLE_FLICK_VIBES 20
 #define KEY_VOLUME_MAX 21
+#define KEY_FLICK_WAKE_MODE 22
 
 // Persistence Keys
 #define PERSIST_KEY_FONT 0
@@ -40,6 +41,7 @@
 #define PERSIST_KEY_QUIET_TIME 5
 #define PERSIST_KEY_THEME 6
 #define PERSIST_KEY_FLICK_VIBES 7
+#define PERSIST_KEY_FLICK_WAKE_MODE 8
 
 typedef enum {
   MODE_TRACK,
@@ -64,6 +66,7 @@ typedef struct {
   bool respect_quiet_time;
   int theme;
   bool enable_flick_vibes;
+  int flick_wake_mode;
 
   bool gesture_mode_active;
   bool btns_locked;
@@ -121,4 +124,5 @@ void input_deinit(void);
 void input_enter_gesture_mode(void);
 void input_extend_gesture_mode(void);
 void input_exit_gesture_mode(void);
+void input_exit_gesture_mode_deliberate(void);
 void accel_tap_handler(AccelAxisType axis, int32_t direction);

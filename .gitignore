@@ -62,5 +62,6 @@ node_modules/
 # Ignore Pebble build folders
 build/
 ignore/
+.cursor/
 .venv/
 ss/

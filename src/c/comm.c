@@ -112,6 +112,14 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     }
   }
 
+  if ((t = dict_find(iterator, KEY_FLICK_WAKE_MODE))) {
+    int new_wake_mode = get_tuple_int(t);
+    if (g_state.flick_wake_mode != new_wake_mode) {
+      g_state.flick_wake_mode = new_wake_mode;
+      persist_write_int(PERSIST_KEY_FLICK_WAKE_MODE, g_state.flick_wake_mode);
+    }
+  }
+
   if ((t = dict_find(iterator, KEY_FONT_SIZE))) {
     int requested_size = get_tuple_int(t);
     if (g_state.font_size != requested_size) {

@@ -139,41 +139,67 @@ void ui_apply_layout(void) {
 
   int16_t clock_bottom = NATIVE_Y(24, 30, bounds.size.h) + NATIVE_H(42, 42, bounds.size.h);
   int16_t start_y = clock_bottom + 4;
-  int16_t bottom_limit = g_state.gesture_mode_active
-      ? (bounds.size.h - NATIVE_H(26, 32, bounds.size.h) - 2)
-      : (bounds.size.h - 4);
-  int16_t budget_h = bottom_limit - start_y;
-  if (budget_h < 0) budget_h = 0;
+  int16_t zone_top = bounds.size.h - NATIVE_H(26, 32, bounds.size.h) - 2;
+  int16_t zone_budget_h = zone_top - start_y;
+  if (zone_budget_h < 0) zone_budget_h = 0;
 
   GTextOverflowMode overflow_mode = (g_state.scroll_mode == 2)
       ? GTextOverflowModeWordWrap
       : GTextOverflowModeTrailingEllipsis;
 
   int line_h = (g_state.font_size == 2) ? 28 : (g_state.font_size == 1) ? 24 : 18;
-  int16_t track_y = start_y;
-  int16_t track_h = line_h + 8;
-  int16_t artist_y = start_y + track_h;
-  int16_t artist_h = line_h + 6;
+  int16_t base_track_h = line_h + 8;
+  int16_t base_artist_h = line_h + 6;
+  int16_t pair_h = base_track_h + base_artist_h;
+
+  // Keep track/artist anchored inside the zone-safe window so entering Gesture Mode
+  // never shifts text vertically unless wrapped long text actually needs extra room.
+  int16_t fixed_track_y = start_y;
+  if (zone_budget_h > pair_h) {
+    fixed_track_y = start_y + (zone_budget_h - pair_h) / 3;
+  }
+
+  int16_t track_y = fixed_track_y;
+  int16_t track_h = base_track_h;
+  int16_t artist_y = track_y + track_h;
+  int16_t artist_h = base_artist_h;
 
   if (g_state.scroll_mode == 2) {
     int max_track_h = (line_h * 2) + 8;
+    int16_t bottom_limit = g_state.gesture_mode_active ? zone_top : (bounds.size.h - 4);
+    int16_t full_budget_h = bottom_limit - start_y;
+    if (full_budget_h < 0) full_budget_h = 0;
+
+    int16_t needed_track_h = base_track_h;
+    int16_t needed_artist_h = base_artist_h;
+
     const char *track_text = text_layer_get_text(s_track_layer);
     if (track_text && strlen(track_text) > 0) {
       GSize t_size = graphics_text_layout_get_content_size(
           track_text, get_track_font(), GRect(0, 0, max_width, max_track_h), overflow_mode, GTextAlignmentCenter);
-      track_h = t_size.h + 8;
-      if (track_h > max_track_h) track_h = max_track_h;
-      if (track_h > budget_h) track_h = budget_h;
+      if (t_size.h + 8 > needed_track_h) needed_track_h = t_size.h + 8;
+      if (needed_track_h > max_track_h) needed_track_h = max_track_h;
     }
-    artist_y = track_y + track_h;
-    artist_h = budget_h - track_h;
-    if (artist_h < 0) artist_h = 0;
-  } else {
-    int16_t pair_h = track_h + artist_h;
-    if (budget_h > pair_h) {
-      int16_t pad_y = (budget_h - pair_h) / 3;
-      track_y = start_y + pad_y;
+
+    const char *artist_text = text_layer_get_text(s_artist_layer);
+    if (artist_text && strlen(artist_text) > 0) {
+      GSize a_size = graphics_text_layout_get_content_size(
+          artist_text, get_artist_font(), GRect(0, 0, max_width, full_budget_h), overflow_mode, GTextAlignmentCenter);
+      if (a_size.h + 6 > needed_artist_h) needed_artist_h = a_size.h + 6;
+    }
+
+    if (fixed_track_y + needed_track_h + needed_artist_h <= bottom_limit) {
+      track_y = fixed_track_y;
+      track_h = needed_track_h;
       artist_y = track_y + track_h;
+      artist_h = bottom_limit - artist_y;
+    } else {
+      track_y = start_y;
+      track_h = needed_track_h;
+      if (track_h > full_budget_h) track_h = full_budget_h;
+      artist_y = track_y + track_h;
+      artist_h = full_budget_h - track_h;
+      if (artist_h < 0) artist_h = 0;
     }
   }
 
